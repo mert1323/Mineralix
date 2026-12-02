@@ -30,7 +30,8 @@ class MineralImage extends StatelessWidget {
         width: width,
         height: height,
         fit: fit,
-        errorBuilder: (_, __, ___) => _Fallback(name: mineral.name, theme: theme),
+        errorBuilder: (_, __, ___) =>
+            _Fallback(name: mineral.name, theme: theme),
       );
     } else if (mineral.imageUrl != null) {
       image = CachedNetworkImage(
@@ -43,7 +44,8 @@ class MineralImage extends StatelessWidget {
           height: height,
           theme: theme,
         ),
-        errorWidget: (context, url, error) => _Fallback(name: mineral.name, theme: theme),
+        errorWidget: (context, url, error) =>
+            _Fallback(name: mineral.name, theme: theme),
       );
     } else {
       return _Fallback(

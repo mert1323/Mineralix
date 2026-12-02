@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
-import 'identify_screen.dart';
-import 'guide_screen.dart';
+import 'package:provider/provider.dart';
+import '../providers/mineral_provider.dart';
 import 'education_screen.dart';
+import 'guide_screen.dart';
+import 'identify_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   final void Function(int tabIndex)? onNavigate;
@@ -11,6 +13,11 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final mineralProvider = context.watch<MineralProvider>();
+    final totalCount = mineralProvider.allRecords.length;
+    final mineralCount =
+        mineralProvider.allRecords.where((m) => m.isMineral).length;
+    final rockCount = mineralProvider.allRecords.where((m) => m.isRock).length;
 
     return Container(
       decoration: BoxDecoration(
@@ -38,14 +45,20 @@ class HomeScreen extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                'Mineralleri keşfet, tanı ve öğren',
+                'Mineralleri ve kayaçları keşfet, tanı ve öğren',
                 style: theme.textTheme.bodyLarge?.copyWith(
                   color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
                 ),
               ),
-              const SizedBox(height: 28),
-              _WelcomeCard(theme: theme),
-              const SizedBox(height: 28),
+              const SizedBox(height: 24),
+              _WelcomeCard(
+                theme: theme,
+                totalCount: totalCount,
+                mineralCount: mineralCount,
+                rockCount: rockCount,
+                isLoading: mineralProvider.isLoading,
+              ),
+              const SizedBox(height: 24),
               Text(
                 'Hızlı Erişim',
                 style: theme.textTheme.titleLarge?.copyWith(
@@ -55,8 +68,9 @@ class HomeScreen extends StatelessWidget {
               const SizedBox(height: 12),
               _QuickAccessButton(
                 icon: Icons.search,
-                title: 'Mineral Tanı',
-                subtitle: 'Adım adım mineral tanıma sihirbazı',
+                title: 'Mineral ve Kayaç Tanı',
+                subtitle:
+                    'Fotoğraf yükle ve bildiğin fiziksel özellikleri adım adım test et',
                 color: theme.colorScheme.primary,
                 onTap: () {
                   if (onNavigate != null) {
@@ -72,8 +86,8 @@ class HomeScreen extends StatelessWidget {
               const SizedBox(height: 12),
               _QuickAccessButton(
                 icon: Icons.menu_book,
-                title: 'Mineral Kitapçığı',
-                subtitle: 'Tüm mineralleri incele',
+                title: 'Mineral & Kayaç Kitapçığı',
+                subtitle: 'Çevrimdışı veri tabanında ara, filtrele ve incele',
                 color: theme.colorScheme.secondary,
                 onTap: () {
                   if (onNavigate != null) {
@@ -89,8 +103,9 @@ class HomeScreen extends StatelessWidget {
               const SizedBox(height: 12),
               _QuickAccessButton(
                 icon: Icons.school,
-                title: 'Eğitim',
-                subtitle: 'Sertlik, parlaklık ve daha fazlası',
+                title: 'Eğitim ve Güvenlik',
+                subtitle:
+                    'Mohs sertliği, parlaklık, çizgi rengi ve güvenli saha kuralları',
                 color: theme.colorScheme.tertiary,
                 onTap: () {
                   if (onNavigate != null) {
@@ -98,7 +113,9 @@ class HomeScreen extends StatelessWidget {
                   } else {
                     Navigator.push(
                       context,
-                      MaterialPageRoute(builder: (_) => const EducationScreen()),
+                      MaterialPageRoute(
+                        builder: (_) => const EducationScreen(),
+                      ),
                     );
                   }
                 },
@@ -113,8 +130,18 @@ class HomeScreen extends StatelessWidget {
 
 class _WelcomeCard extends StatelessWidget {
   final ThemeData theme;
+  final int totalCount;
+  final int mineralCount;
+  final int rockCount;
+  final bool isLoading;
 
-  const _WelcomeCard({required this.theme});
+  const _WelcomeCard({
+    required this.theme,
+    required this.totalCount,
+    required this.mineralCount,
+    required this.rockCount,
+    required this.isLoading,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -137,7 +164,32 @@ class _WelcomeCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.diamond, color: Colors.white, size: 40),
+            Row(
+              children: [
+                const Icon(Icons.diamond, color: Colors.white, size: 38),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    isLoading
+                        ? 'Veri tabanı yükleniyor...'
+                        : 'Çevrimdışı Hazır: $mineralCount Mineral · $rockCount Kayaç',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: 12),
             Text(
               'Hoş Geldiniz!',
@@ -148,9 +200,11 @@ class _WelcomeCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(
-              'Elinizdeki minerali tanımak için sihirbazı kullanın veya kitapçıktan bilgi edinin.',
+              totalCount > 0
+                  ? 'Cihazınızda $totalCount mineral ve kayaç kaydı çevrimdışı kullanıma hazır. Tanıma sihirbazı ile bildiğiniz fiziksel testleri seçerek olası adayları inceleyebilirsiniz.'
+                  : 'Elinizdeki minerali veya kayacı tanımak için sihirbazı kullanın veya kitapçıktan bilgi edinin.',
               style: theme.textTheme.bodyMedium?.copyWith(
-                color: Colors.white.withValues(alpha: 0.9),
+                color: Colors.white.withValues(alpha: 0.92),
               ),
             ),
           ],
@@ -211,7 +265,7 @@ class _QuickAccessButton extends StatelessWidget {
                             color: Theme.of(context)
                                 .colorScheme
                                 .onSurface
-                                .withValues(alpha: 0.6),
+                                .withValues(alpha: 0.65),
                           ),
                     ),
                   ],

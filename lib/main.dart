@@ -105,7 +105,8 @@ class _MainShellState extends State<MainShell> {
       body: IndexedStack(
         index: _currentIndex,
         children: [
-          HomeScreen(onNavigate: (index) => setState(() => _currentIndex = index)),
+          HomeScreen(
+              onNavigate: (index) => setState(() => _currentIndex = index)),
           _screens[1],
           _screens[2],
           _screens[3],

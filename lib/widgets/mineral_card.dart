@@ -17,6 +17,10 @@ class MineralCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final hasDistinctInternationalName = mineral.nameTr != null &&
+        mineral.nameTr!.trim().isNotEmpty &&
+        mineral.nameTr!.trim().toLowerCase() !=
+            mineral.name.trim().toLowerCase();
 
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
@@ -38,16 +42,28 @@ class MineralCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      mineral.name,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            hasDistinctInternationalName
+                                ? '${mineral.displayName} (${mineral.name})'
+                                : mineral.displayName,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        _VerificationDot(status: mineral.verificationStatus),
+                      ],
                     ),
-                    if (mineral.formula != null) ...[
+                    if (mineral.chemicalFormula != null) ...[
                       const SizedBox(height: 2),
                       Text(
-                        mineral.formula!,
+                        mineral.chemicalFormula!,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.secondary,
                           fontWeight: FontWeight.w500,
@@ -56,9 +72,15 @@ class MineralCard extends StatelessWidget {
                     ],
                     const SizedBox(height: 4),
                     Text(
-                      'Mohs ${mineral.hardness} · ${mineral.luster}',
+                      [
+                        mineral.materialType.labelTr,
+                        if (mineral.hardnessLabel != null)
+                          'Mohs ${mineral.hardnessLabel}',
+                        if (mineral.luster != null) mineral.luster!,
+                      ].join(' · '),
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                        color:
+                            theme.colorScheme.onSurface.withValues(alpha: 0.65),
                       ),
                     ),
                   ],
@@ -74,6 +96,32 @@ class MineralCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _VerificationDot extends StatelessWidget {
+  final VerificationStatus status;
+
+  const _VerificationDot({required this.status});
+
+  @override
+  Widget build(BuildContext context) {
+    final (Color color, IconData icon) = switch (status) {
+      VerificationStatus.verified => (Colors.green.shade700, Icons.verified),
+      VerificationStatus.partiallyVerified => (
+          Colors.orange.shade700,
+          Icons.info_outline
+        ),
+      VerificationStatus.unverified => (
+          Colors.grey.shade600,
+          Icons.help_outline
+        ),
+    };
+
+    return Tooltip(
+      message: status.labelTr,
+      child: Icon(icon, size: 16, color: color),
     );
   }
 }

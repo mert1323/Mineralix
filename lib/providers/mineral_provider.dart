@@ -1,97 +1,162 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
+import '../database/mineral_database.dart';
 import '../models/mineral.dart';
-import '../services/mta_service.dart';
-import '../services/mineral_db_service.dart';
+import '../repositories/mineral_repository.dart';
+import '../services/local_mineral_data_source.dart';
+import '../services/mineral_sync_service.dart';
 
 class MineralProvider extends ChangeNotifier {
-  final MtaService _mtaService;
-  final MineralDbService _dbService;
+  final MineralRepository _repository;
 
-  List<Mineral> _minerals = [];
+  List<Mineral> _allRecords = [];
+  List<Mineral> _filteredRecords = [];
   List<String> _categories = [];
   String _searchQuery = '';
+  MaterialType? _selectedMaterialType;
   String? _selectedCategory;
+  bool _verifiedOnly = false;
   Mineral? _selectedMineral;
   bool _isLoading = false;
+  bool _isSyncing = false;
   String? _error;
-  bool _loaded = false;
+  String? _syncMessage;
+  SyncStatus? _lastSyncStatus;
 
-  MineralProvider({MtaService? mtaService, MineralDbService? dbService})
-      : _mtaService = mtaService ?? MtaService(),
-        _dbService = dbService ?? MineralDbService() {
-    _initData();
+  MineralProvider({
+    MineralRepository? repository,
+    bool autoInit = true,
+  }) : _repository = repository ?? MineralRepository() {
+    if (autoInit) {
+      initData();
+    }
   }
 
-  Future<void> _initData() async {
+  Future<void> initData() async {
     if (_isLoading) return;
     _isLoading = true;
     _error = null;
     notifyListeners();
 
     try {
-      _minerals = await _dbService.loadAll();
-      _categories = await _dbService.getCategories();
-      if (_minerals.isEmpty) {
-        await loadFromMta();
-      } else {
-        _loaded = true;
-      }
-    } catch (e) {
-      await loadFromMta();
+      _allRecords = await _repository.getAllMinerals();
+      _categories = await _repository.getCategories(
+        materialType: _selectedMaterialType,
+      );
+      _applyLocalFilters();
+    } on MineralDatabaseException catch (e) {
+      _error = e.message;
+      await _loadAssetFallback();
+    } catch (_) {
+      _error = 'Mineral ve kayaç kayıtları yüklenemedi.';
+      await _loadAssetFallback();
     } finally {
       _isLoading = false;
       notifyListeners();
     }
   }
 
-  List<Mineral> get minerals {
-    var filtered = _minerals;
-    
-    if (_selectedCategory != null) {
-      filtered = filtered.where((m) => m.category == _selectedCategory).toList();
+  Future<void> _loadAssetFallback() async {
+    try {
+      final jsonStr = await rootBundle.loadString(
+        LocalMineralDataSource.defaultAssetPath,
+      );
+      final decoded = jsonDecode(jsonStr);
+      if (decoded is List) {
+        _allRecords =
+            decoded.map(Mineral.tryFromJson).whereType<Mineral>().toList();
+      }
+    } catch (_) {
+      _allRecords = List<Mineral>.from(_emergencyFallbackRecords);
     }
-    
-    if (_searchQuery.isNotEmpty) {
-      final query = _searchQuery.toLowerCase();
-      filtered = filtered
-          .where((m) =>
-              m.name.toLowerCase().contains(query) ||
-              m.description.toLowerCase().contains(query) ||
-              (m.formula?.toLowerCase().contains(query) ?? false) ||
-              (m.mtaSlug?.toLowerCase().contains(query) ?? false))
-          .toList();
+    if (_allRecords.isEmpty) {
+      _allRecords = List<Mineral>.from(_emergencyFallbackRecords);
     }
-    
-    return filtered;
+    _rebuildCategoriesFromMemory();
+    _applyLocalFilters();
   }
 
+  /// Offline-safe incremental sync with remote catalog.
+  Future<SyncResult> syncWithRemote() async {
+    if (_isSyncing) {
+      return const SyncResult(
+        status: SyncStatus.upToDate,
+        message: 'Senkronizasyon zaten devam ediyor.',
+      );
+    }
+
+    _isSyncing = true;
+    _syncMessage = null;
+    notifyListeners();
+
+    try {
+      final result = await _repository.syncWithRemote();
+      _lastSyncStatus = result.status;
+      _syncMessage = result.message;
+
+      if (result.addedCount > 0 || result.updatedCount > 0) {
+        _allRecords = await _repository.getAllMinerals();
+        _categories = await _repository.getCategories(
+          materialType: _selectedMaterialType,
+        );
+        _applyLocalFilters();
+      }
+      return result;
+    } finally {
+      _isSyncing = false;
+      notifyListeners();
+    }
+  }
+
+  List<Mineral> get minerals => List.unmodifiable(_filteredRecords);
+  List<Mineral> get allRecords => List.unmodifiable(_allRecords);
   String get searchQuery => _searchQuery;
+  MaterialType? get selectedMaterialType => _selectedMaterialType;
   String? get selectedCategory => _selectedCategory;
-  List<String> get categories => _categories;
+  bool get verifiedOnly => _verifiedOnly;
+  List<String> get categories => List.unmodifiable(_categories);
   Mineral? get selectedMineral => _selectedMineral;
   bool get isLoading => _isLoading;
+  bool get isSyncing => _isSyncing;
   String? get error => _error;
+  String? get syncMessage => _syncMessage;
+  SyncStatus? get lastSyncStatus => _lastSyncStatus;
 
-  static List<Mineral> get sampleMinerals => _fallbackMinerals;
-
-  Future<void> loadFromMta() async {
-    try {
-      final catalog = await _mtaService.fetchCatalog();
-      _minerals = catalog.isNotEmpty ? catalog : _fallbackMinerals;
-      _loaded = true;
-    } catch (e) {
-      _error = 'MTA verileri yüklenemedi';
-      if (!_loaded) _minerals = _fallbackMinerals;
-    }
-  }
+  static List<Mineral> get sampleMinerals => _emergencyFallbackRecords;
 
   void setSearchQuery(String query) {
+    if (_searchQuery == query) return;
     _searchQuery = query;
+    _applyLocalFilters();
     notifyListeners();
   }
-  
+
+  void setMaterialType(MaterialType? type) {
+    if (_selectedMaterialType == type) return;
+    _selectedMaterialType = type;
+    _selectedCategory = null;
+    _rebuildCategoriesFromMemory();
+    _applyLocalFilters();
+    notifyListeners();
+  }
+
   void setCategory(String? category) {
+    if (_selectedCategory == category) return;
     _selectedCategory = category;
+    _applyLocalFilters();
+    notifyListeners();
+  }
+
+  void setVerifiedOnly(bool value) {
+    if (_verifiedOnly == value) return;
+    _verifiedOnly = value;
+    _applyLocalFilters();
+    notifyListeners();
+  }
+
+  void clearSyncMessage() {
+    _syncMessage = null;
     notifyListeners();
   }
 
@@ -106,109 +171,114 @@ class MineralProvider extends ChangeNotifier {
   }
 
   Mineral? findById(int id) {
-    try {
-      return _minerals.firstWhere((m) => m.id == id);
-    } catch (_) {
-      return null;
+    for (final m in _allRecords) {
+      if (m.id == id) return m;
     }
+    return null;
   }
 
-  static final List<Mineral> _fallbackMinerals = [
+  void _rebuildCategoriesFromMemory() {
+    final cats = <String>{};
+    for (final m in _allRecords) {
+      if (_selectedMaterialType != null &&
+          m.materialType != _selectedMaterialType) {
+        continue;
+      }
+      final cat = m.category?.trim();
+      if (cat != null && cat.isNotEmpty) {
+        cats.add(cat);
+      }
+    }
+    _categories = cats.toList()..sort();
+  }
+
+  void _applyLocalFilters() {
+    Iterable<Mineral> list = _allRecords;
+
+    if (_selectedMaterialType != null) {
+      list = list.where((m) => m.materialType == _selectedMaterialType);
+    }
+
+    if (_selectedCategory != null) {
+      list = list.where((m) => m.category == _selectedCategory);
+    }
+
+    if (_verifiedOnly) {
+      list = list.where(
+        (m) => m.verificationStatus == VerificationStatus.verified,
+      );
+    }
+
+    if (_searchQuery.trim().isNotEmpty) {
+      final q = _normalizeText(_searchQuery);
+      list = list.where((m) {
+        return _normalizeText(m.name).contains(q) ||
+            (m.nameTr != null && _normalizeText(m.nameTr!).contains(q)) ||
+            m.alternativeNames.any((a) => _normalizeText(a).contains(q)) ||
+            (m.chemicalFormula != null &&
+                _normalizeText(m.chemicalFormula!).contains(q)) ||
+            (m.category != null && _normalizeText(m.category!).contains(q)) ||
+            (m.descriptionTr != null &&
+                _normalizeText(m.descriptionTr!).contains(q)) ||
+            (m.description != null &&
+                _normalizeText(m.description!).contains(q));
+      });
+    }
+
+    final result = list.toList();
+    result.sort((a, b) {
+      final vCompare = a.verificationStatus.index.compareTo(
+        b.verificationStatus.index,
+      );
+      if (vCompare != 0) return vCompare;
+      return a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase());
+    });
+    _filteredRecords = result;
+  }
+
+  static String _normalizeText(String input) {
+    return input.replaceAll('İ', 'i').replaceAll('I', 'ı').toLowerCase().trim();
+  }
+
+  static const List<Mineral> _emergencyFallbackRecords = [
     Mineral(
       id: 1,
-      name: 'Kuvars',
-      description: 'Silisyum dioksit minerali. Mohs 7 sertlikte, camsı parlaklığa sahiptir.',
-      hardness: 7.0,
-      luster: 'camsı',
-      colors: const ['şeffaf', 'beyaz', 'pembe', 'mor'],
-      magnetic: false,
-      imageUrl: 'https://www.mta.gov.tr/v3.0/sayfalar/bilgi-merkezi/endustriyel-hammaddeler/kuvars.jpg',
+      name: 'Quartz',
+      nameTr: 'Kuvars',
+      materialType: MaterialType.mineral,
+      category: 'Silikatlar',
+      chemicalFormula: 'SiO2',
+      descriptionTr:
+          'Silisyum dioksit minerali. Mohs 7 sertlikte, camsı parlaklığa sahiptir.',
+      hardnessMin: 7.0,
+      hardnessMax: 7.0,
+      luster: 'Vitreous',
+      colors: ['şeffaf', 'beyaz', 'pembe', 'mor'],
+      streak: 'beyaz',
+      magneticBehavior: MagneticBehavior.nonMagnetic,
       mtaSlug: 'kuvars',
+      sourceName: 'MTA',
       sourceUrl: 'https://www.mta.gov.tr/v3.0/bilgi-merkezi/kuvars',
+      verificationStatus: VerificationStatus.partiallyVerified,
     ),
     Mineral(
       id: 2,
-      name: 'Hematit',
-      description: 'Demir oksit minerali. Metalik parlaklığa sahip koyu renkli mineral.',
-      hardness: 5.5,
-      luster: 'metalik',
-      colors: const ['kırmızı', 'gri', 'siyah'],
-      magnetic: false,
-      imageUrl: 'https://www.mta.gov.tr/v3.0/sayfalar/bilgi-merkezi/mineraller/xhematif.jpg',
-      mtaSlug: 'hematit',
-      sourceUrl: 'https://www.mta.gov.tr/v3.0/bilgi-merkezi/hematit',
-    ),
-    Mineral(
-      id: 3,
-      name: 'Magnetit',
-      description: 'Manyetik özellik gösteren demir oksit minerali.',
-      hardness: 6.0,
-      luster: 'metalik',
-      colors: const ['siyah'],
-      magnetic: true,
-      imageUrl: 'https://www.mta.gov.tr/v3.0/sayfalar/bilgi-merkezi/mineraller/manyetit.jpg',
+      name: 'Magnetite',
+      nameTr: 'Magnetit',
+      materialType: MaterialType.mineral,
+      category: 'Oksitler',
+      chemicalFormula: 'Fe3O4',
+      descriptionTr: 'Güçlü manyetik özellik gösteren demir oksit minerali.',
+      hardnessMin: 5.5,
+      hardnessMax: 6.5,
+      luster: 'Metallic',
+      colors: ['siyah'],
+      streak: 'siyah',
+      magneticBehavior: MagneticBehavior.magnetic,
       mtaSlug: 'manyet',
+      sourceName: 'MTA',
       sourceUrl: 'https://www.mta.gov.tr/v3.0/bilgi-merkezi/manyet',
-    ),
-    Mineral(
-      id: 4,
-      name: 'Kalsit',
-      description: 'Kalsiyum karbonat minerali. Asit ile köpürür.',
-      hardness: 3.0,
-      luster: 'camsı',
-      colors: const ['beyaz', 'sarı', 'turuncu'],
-      magnetic: false,
-      imageUrl: 'https://www.mta.gov.tr/v3.0/sayfalar/bilgi-merkezi/endustriyel-hammaddeler/kalsit.jpg',
-      mtaSlug: 'kalsit',
-      sourceUrl: 'https://www.mta.gov.tr/v3.0/bilgi-merkezi/kalsit',
-    ),
-    Mineral(
-      id: 5,
-      name: 'Pirit',
-      description: 'Demir sülfür minerali. Metalik parlaklığı ile bilinir.',
-      hardness: 6.5,
-      luster: 'metalik',
-      colors: const ['sarı', 'altın'],
-      magnetic: false,
-      imageUrl: 'https://www.mta.gov.tr/v3.0/sayfalar/bilgi-merkezi/mineraller/xpirit.jpg',
-      mtaSlug: 'pirit',
-      sourceUrl: 'https://www.mta.gov.tr/v3.0/bilgi-merkezi/pirit',
-    ),
-    Mineral(
-      id: 6,
-      name: 'Talk',
-      description: 'En yumuşak minerallerden biri (Mohs 1).',
-      hardness: 1.0,
-      luster: 'mat',
-      colors: const ['beyaz', 'yeşil', 'gri'],
-      magnetic: false,
-      imageUrl: 'https://www.mta.gov.tr/v3.0/sayfalar/bilgi-merkezi/endustriyel-hammaddeler/talk.jpg',
-      mtaSlug: 'talk',
-      sourceUrl: 'https://www.mta.gov.tr/v3.0/bilgi-merkezi/talk',
-    ),
-    Mineral(
-      id: 7,
-      name: 'Florit',
-      description: 'Kalsiyum florür minerali. Çeşitli renklerde bulunur.',
-      hardness: 4.0,
-      luster: 'camsı',
-      colors: const ['mor', 'yeşil', 'mavi', 'sarı'],
-      magnetic: false,
-      imageUrl: 'https://www.mta.gov.tr/v3.0/sayfalar/bilgi-merkezi/endustriyel-hammaddeler/fluorit.jpg',
-      mtaSlug: 'fluorit',
-      sourceUrl: 'https://www.mta.gov.tr/v3.0/bilgi-merkezi/fluorit',
-    ),
-    Mineral(
-      id: 8,
-      name: 'Grafit',
-      description: 'Karbon minerali. Mat parlaklığa sahiptir.',
-      hardness: 1.5,
-      luster: 'mat',
-      colors: const ['siyah', 'gri'],
-      magnetic: false,
-      imageUrl: 'https://www.mta.gov.tr/v3.0/sayfalar/bilgi-merkezi/endustriyel-hammaddeler/grafit.jpg',
-      mtaSlug: 'grafit',
-      sourceUrl: 'https://www.mta.gov.tr/v3.0/bilgi-merkezi/grafit',
+      verificationStatus: VerificationStatus.partiallyVerified,
     ),
   ];
 }

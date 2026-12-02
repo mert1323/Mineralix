@@ -40,10 +40,12 @@ class MtaService {
 
   Future<Mineral?> fetchMineral(String slug, {String? displayName}) async {
     try {
-      final response = await _client.get(
-        Uri.parse('$baseUrl/bilgi-merkezi/$slug'),
-        headers: _headers,
-      ).timeout(const Duration(seconds: 15));
+      final response = await _client
+          .get(
+            Uri.parse('$baseUrl/bilgi-merkezi/$slug'),
+            headers: _headers,
+          )
+          .timeout(const Duration(seconds: 15));
 
       if (response.statusCode != 200) return null;
 
@@ -67,17 +69,24 @@ class MtaService {
       final imageUrl = imagePath != null ? '$baseUrl/$imagePath' : null;
       final fullText = paragraphs.join(' ');
 
+      final (hMin, hMax) = _parseHardnessRange(fullText);
+
       return Mineral(
         id: slug.hashCode.abs(),
         name: _normalizeTitle(title),
-        description: description,
-        hardness: _parseHardness(fullText, slug),
-        luster: _parseLuster(fullText, slug),
+        nameTr: _normalizeTitle(title),
+        descriptionTr: description,
+        hardnessMin: hMin,
+        hardnessMax: hMax,
+        luster: _parseLuster(fullText),
         colors: _parseColors(fullText),
-        magnetic: _parseMagnetic(fullText, slug),
+        magneticBehavior: _parseMagnetic(fullText, slug),
         imageUrl: imageUrl,
+        imageSource: imageUrl != null ? 'MTA Bilgi Merkezi' : null,
         mtaSlug: slug,
+        sourceName: 'MTA Bilgi Merkezi',
         sourceUrl: '$baseUrl/bilgi-merkezi/$slug',
+        verificationStatus: VerificationStatus.partiallyVerified,
       );
     } catch (_) {
       return _stubMineral(slug, displayName: displayName);
@@ -86,10 +95,12 @@ class MtaService {
 
   Future<List<String>> _fetchIndustrialSlugs() async {
     try {
-      final response = await _client.get(
-        Uri.parse('$baseUrl/bilgi-merkezi/endustriyel-hammaddeler'),
-        headers: _headers,
-      ).timeout(const Duration(seconds: 15));
+      final response = await _client
+          .get(
+            Uri.parse('$baseUrl/bilgi-merkezi/endustriyel-hammaddeler'),
+            headers: _headers,
+          )
+          .timeout(const Duration(seconds: 15));
 
       if (response.statusCode != 200) return [];
 
@@ -97,27 +108,24 @@ class MtaService {
       final regex = RegExp(r'bilgi-merkezi/([a-z0-9\-]+)');
       final matches = regex.allMatches(body).map((m) => m.group(1)!).toSet();
 
-      return matches
-          .where((s) => !_ignoredSlugs.contains(s))
-          .toList()
-        ..sort();
+      return matches.where((s) => !_ignoredSlugs.contains(s)).toList()..sort();
     } catch (_) {
       return [];
     }
   }
 
   Mineral _stubMineral(String slug, {String? displayName}) {
+    final resolvedName = displayName ?? _titleFromSlug(slug);
     return Mineral(
       id: slug.hashCode.abs(),
-      name: displayName ?? _titleFromSlug(slug),
-      description: '${displayName ?? _titleFromSlug(slug)} — MTA bilgi merkezi.',
-      hardness: _defaultHardness(slug),
-      luster: _defaultLuster(slug),
-      colors: const ['çeşitli'],
-      magnetic: slug == 'manyet',
-      imageUrl: _guessImageUrl(slug),
+      name: resolvedName,
+      nameTr: resolvedName,
+      descriptionTr:
+          '$resolvedName — MTA bilgi merkezi kaydı (ayrıntılı özellikler çevrimiçi doğrulama bekliyor).',
       mtaSlug: slug,
+      sourceName: 'MTA Bilgi Merkezi',
       sourceUrl: '$baseUrl/bilgi-merkezi/$slug',
+      verificationStatus: VerificationStatus.unverified,
     );
   }
 
@@ -149,70 +157,81 @@ class MtaService {
     return match?.group(1);
   }
 
-  double _parseHardness(String text, String slug) {
-    final mohs = RegExp(
-      r'(?:Mohs|mohs)[^0-9]{0,20}(\d+(?:[.,]\d+)?)',
+  (double?, double?) _parseHardnessRange(String text) {
+    final rangeRegex = RegExp(
+      r'(?:Mohs|sertli[gğ]i)[^0-9]{0,20}(\d+(?:[.,]\d+)?)\s*[-–]\s*(\d+(?:[.,]\d+)?)',
       caseSensitive: false,
     ).firstMatch(text);
-    if (mohs != null) {
-      return double.tryParse(mohs.group(1)!.replaceAll(',', '.')) ?? 5;
+    if (rangeRegex != null) {
+      final minVal = double.tryParse(rangeRegex.group(1)!.replaceAll(',', '.'));
+      final maxVal = double.tryParse(rangeRegex.group(2)!.replaceAll(',', '.'));
+      if (minVal != null && maxVal != null && minVal >= 0 && maxVal <= 10) {
+        return minVal <= maxVal ? (minVal, maxVal) : (maxVal, minVal);
+      }
     }
 
-    final sertlik = RegExp(
-      r'sertli[gğ]i[^0-9]{0,10}(\d+(?:[.,]\d+)?)',
+    final single = RegExp(
+      r'(?:Mohs|sertli[gğ]i)[^0-9]{0,20}(\d+(?:[.,]\d+)?)',
       caseSensitive: false,
     ).firstMatch(text);
-    if (sertlik != null) {
-      return double.tryParse(sertlik.group(1)!.replaceAll(',', '.')) ?? 5;
+    if (single != null) {
+      final val = double.tryParse(single.group(1)!.replaceAll(',', '.'));
+      if (val != null && val >= 0 && val <= 10) {
+        return (val, val);
+      }
     }
 
-    return _defaultHardness(slug);
+    return (null, null);
   }
 
-  String _parseLuster(String text, String slug) {
+  String? _parseLuster(String text) {
     final lower = text.toLowerCase();
-    if (lower.contains('metalik')) return 'metalik';
-    if (lower.contains('camsı') || lower.contains('cam parlak')) return 'camsı';
-    if (lower.contains('mat')) return 'mat';
-    return _defaultLuster(slug);
+    if (lower.contains('metalik')) return 'Metallic';
+    if (lower.contains('camsı') || lower.contains('cam parlak')) {
+      return 'Vitreous';
+    }
+    if (lower.contains('inci')) return 'Pearly';
+    if (lower.contains('ipek')) return 'Silky';
+    if (lower.contains('reçine')) return 'Resinous';
+    if (lower.contains('yağlı')) return 'Greasy';
+    if (lower.contains('mat') || lower.contains('topraksı')) {
+      return 'Dull/Earthy';
+    }
+    return null;
   }
 
   List<String> _parseColors(String text) {
     const colorWords = [
-      'beyaz', 'siyah', 'gri', 'kırmızı', 'turuncu', 'sarı',
-      'yeşil', 'mavi', 'mor', 'pembe', 'kahverengi', 'şeffaf',
+      'beyaz',
+      'siyah',
+      'gri',
+      'kırmızı',
+      'turuncu',
+      'sarı',
+      'yeşil',
+      'mavi',
+      'mor',
+      'pembe',
+      'kahverengi',
+      'şeffaf',
     ];
     final lower = text.toLowerCase();
-    final found = colorWords.where((c) => lower.contains(c)).toList();
-    return found.isEmpty ? ['çeşitli'] : found;
+    return colorWords.where((c) => lower.contains(c)).toList();
   }
 
-  bool _parseMagnetic(String text, String slug) {
-    if (slug == 'manyet') return true;
+  MagneticBehavior _parseMagnetic(String text, String slug) {
     final lower = text.toLowerCase();
-    return lower.contains('manyetik') && !lower.contains('manyetik değil');
-  }
-
-  double _defaultHardness(String slug) => switch (slug) {
-        'kuvars' => 7.0,
-        'hematit' => 5.5,
-        'manyet' => 6.0,
-        'kalsit' => 3.0,
-        'pirit' => 6.5,
-        'talk' => 1.0,
-        'fluorit' => 4.0,
-        'grafit' => 1.5,
-        _ => 5.0,
-      };
-
-  String _defaultLuster(String slug) => switch (slug) {
-        'hematit' || 'manyet' || 'pirit' => 'metalik',
-        'talk' || 'grafit' => 'mat',
-        _ => 'camsı',
-      };
-
-  String? _guessImageUrl(String slug) {
-    return '$baseUrl/sayfalar/bilgi-merkezi/endustriyel-hammaddeler/$slug.jpg';
+    if (lower.contains('manyetik değil') ||
+        lower.contains('manyetik değildir')) {
+      return MagneticBehavior.nonMagnetic;
+    }
+    if (lower.contains('zayıf manyetik')) {
+      return MagneticBehavior.weaklyMagnetic;
+    }
+    if (lower.contains('manyetik') || slug == 'manyet') {
+      return MagneticBehavior.magnetic;
+    }
+    return MagneticBehavior.unknown;
   }
 
   String _titleFromSlug(String slug) {
