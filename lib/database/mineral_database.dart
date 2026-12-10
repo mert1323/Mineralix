@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import '../models/mineral.dart';
+import 'catalog_migration.dart';
+import 'catalog_schema.dart';
 
 class MineralDatabaseException implements Exception {
   final String message;
@@ -16,7 +18,7 @@ class MineralDatabaseException implements Exception {
 
 /// Manages the local SQLite database for minerals and rocks.
 class MineralDatabase {
-  static const int schemaVersion = 1;
+  static const int schemaVersion = CatalogSchema.schemaVersion;
   static const String defaultDbName = 'mineralix.db';
   static const String tableMinerals = 'minerals';
   static const String tableMetadata = 'db_metadata';
@@ -60,6 +62,9 @@ class MineralDatabase {
         path,
         options: OpenDatabaseOptions(
           version: schemaVersion,
+          onConfigure: (db) async {
+            await db.execute('PRAGMA foreign_keys = ON');
+          },
           onCreate: _onCreate,
           onUpgrade: _onUpgrade,
         ),
@@ -137,10 +142,17 @@ class MineralDatabase {
         value TEXT NOT NULL
       )
     ''');
+
+    await CatalogSchema.createCatalogTables(db);
+    await CatalogSchema.seedInitialCatalogSkeleton(db);
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    // Gelecekteki şema sürümlerinde mevcut yerel veriler korunarak ALTER TABLE uygulanır.
+    if (oldVersion < 2) {
+      await CatalogSchema.createCatalogTables(db);
+      await CatalogSchema.seedInitialCatalogSkeleton(db);
+      await CatalogMigration.migrateV1MineralsToV2(db);
+    }
   }
 
   Future<String?> getMetadata(String key) async {
@@ -283,6 +295,7 @@ class MineralDatabase {
             _toDbMap(record, isLocalCustom: !isSeedData),
             conflictAlgorithm: ConflictAlgorithm.ignore,
           );
+          await CatalogMigration.syncMineralModelToCatalog(txn, record);
           existingById[record.id] = {
             'id': record.id,
             'name': record.name,
@@ -319,6 +332,7 @@ class MineralDatabase {
           where: 'id = ?',
           whereArgs: [targetId],
         );
+        await CatalogMigration.syncMineralModelToCatalog(txn, adjusted);
         updated++;
       }
     });

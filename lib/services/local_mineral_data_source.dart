@@ -1,5 +1,8 @@
 import 'package:flutter/services.dart' show rootBundle;
+import '../database/catalog_dao.dart';
 import '../database/mineral_database.dart';
+import '../models/catalog_material.dart';
+import '../models/classification_node.dart';
 import '../models/mineral.dart';
 
 typedef AssetStringLoader = Future<String> Function(String path);
@@ -13,6 +16,7 @@ class LocalMineralDataSource {
   final AssetStringLoader _assetLoader;
   final String _seedAssetPath;
   final int _seedVersion;
+  late final CatalogDao _catalogDao;
 
   bool _initialized = false;
   Future<void>? _initializing;
@@ -25,9 +29,12 @@ class LocalMineralDataSource {
   })  : _database = database ?? MineralDatabase(),
         _assetLoader = assetLoader ?? rootBundle.loadString,
         _seedAssetPath = seedAssetPath,
-        _seedVersion = seedVersion;
+        _seedVersion = seedVersion {
+    _catalogDao = CatalogDao(_database);
+  }
 
   MineralDatabase get database => _database;
+  CatalogDao get catalogDao => _catalogDao;
 
   Future<void> ensureInitialized() async {
     if (_initialized) return;
@@ -80,6 +87,51 @@ class LocalMineralDataSource {
   Future<List<String>> getCategories({MaterialType? materialType}) async {
     await ensureInitialized();
     return _database.getCategories(materialType: materialType);
+  }
+
+  Future<List<ClassificationNode>> getMineralClassifications({
+    int? parentId,
+    bool rootOnly = false,
+  }) async {
+    await ensureInitialized();
+    return _catalogDao.getClassifications(
+      ClassificationDomain.mineral,
+      parentId: parentId,
+      rootOnly: rootOnly,
+    );
+  }
+
+  Future<List<ClassificationNode>> getRockClassifications({
+    int? parentId,
+    bool rootOnly = false,
+  }) async {
+    await ensureInitialized();
+    return _catalogDao.getClassifications(
+      ClassificationDomain.rock,
+      parentId: parentId,
+      rootOnly: rootOnly,
+    );
+  }
+
+  Future<CatalogPageResult<GeologicalMaterial>> queryCatalogMaterials({
+    String? query,
+    GeologicalMaterialType? materialType,
+    int? mineralClassificationId,
+    int? rockClassificationId,
+    CatalogVerificationStatus? verificationStatus,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    await ensureInitialized();
+    return _catalogDao.queryMaterials(
+      query: query,
+      materialType: materialType,
+      mineralClassificationId: mineralClassificationId,
+      rockClassificationId: rockClassificationId,
+      verificationStatus: verificationStatus,
+      limit: limit,
+      offset: offset,
+    );
   }
 
   Future<UpsertResult> saveAll(List<Mineral> records) async {

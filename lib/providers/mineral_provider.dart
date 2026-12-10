@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import '../database/mineral_database.dart';
+import '../models/catalog_material.dart';
+import '../models/classification_node.dart';
 import '../models/mineral.dart';
 import '../repositories/mineral_repository.dart';
 import '../services/local_mineral_data_source.dart';
@@ -13,6 +15,8 @@ class MineralProvider extends ChangeNotifier {
   List<Mineral> _allRecords = [];
   List<Mineral> _filteredRecords = [];
   List<String> _categories = [];
+  List<ClassificationNode> _mineralClassifications = [];
+  List<ClassificationNode> _rockClassifications = [];
   String _searchQuery = '';
   MaterialType? _selectedMaterialType;
   String? _selectedCategory;
@@ -44,6 +48,8 @@ class MineralProvider extends ChangeNotifier {
       _categories = await _repository.getCategories(
         materialType: _selectedMaterialType,
       );
+      _mineralClassifications = await _repository.getMineralClassifications();
+      _rockClassifications = await _repository.getRockClassifications();
       _applyLocalFilters();
     } on MineralDatabaseException catch (e) {
       _error = e.message;
@@ -100,6 +106,8 @@ class MineralProvider extends ChangeNotifier {
         _categories = await _repository.getCategories(
           materialType: _selectedMaterialType,
         );
+        _mineralClassifications = await _repository.getMineralClassifications();
+        _rockClassifications = await _repository.getRockClassifications();
         _applyLocalFilters();
       }
       return result;
@@ -111,6 +119,42 @@ class MineralProvider extends ChangeNotifier {
 
   List<Mineral> get minerals => List.unmodifiable(_filteredRecords);
   List<Mineral> get allRecords => List.unmodifiable(_allRecords);
+  List<ClassificationNode> get mineralClassifications =>
+      List.unmodifiable(_mineralClassifications);
+  List<ClassificationNode> get rockClassifications =>
+      List.unmodifiable(_rockClassifications);
+  List<ClassificationNode> get mineralRootClassifications => List.unmodifiable(
+      _mineralClassifications.where((c) => c.parentId == null));
+  List<ClassificationNode> get rockRootClassifications =>
+      List.unmodifiable(_rockClassifications.where((c) => c.parentId == null));
+
+  List<ClassificationNode> subClassificationsFor(ClassificationNode parent) {
+    final source = parent.domain == ClassificationDomain.mineral
+        ? _mineralClassifications
+        : _rockClassifications;
+    return source.where((c) => c.parentId == parent.id).toList();
+  }
+
+  Future<CatalogPageResult<GeologicalMaterial>> queryCatalogPage({
+    String? query,
+    GeologicalMaterialType? materialType,
+    int? mineralClassificationId,
+    int? rockClassificationId,
+    CatalogVerificationStatus? verificationStatus,
+    int limit = 50,
+    int offset = 0,
+  }) {
+    return _repository.queryCatalogMaterials(
+      query: query,
+      materialType: materialType,
+      mineralClassificationId: mineralClassificationId,
+      rockClassificationId: rockClassificationId,
+      verificationStatus: verificationStatus,
+      limit: limit,
+      offset: offset,
+    );
+  }
+
   String get searchQuery => _searchQuery;
   MaterialType? get selectedMaterialType => _selectedMaterialType;
   String? get selectedCategory => _selectedCategory;
